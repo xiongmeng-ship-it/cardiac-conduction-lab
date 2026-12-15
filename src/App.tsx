@@ -4,7 +4,15 @@ import { structures, groups } from './anatomy';
 import { phaseAt, phases, timing, motionAt } from './simulation';
 import { useSimulation } from './useSimulation';
 import ECG from './components/ECG';
+import { preload } from 'react-dom';
+import { conductionUrl, cutawayUrl, supportsWebGL } from './heartAssets';
 const Heart=lazy(()=>import('./components/Heart'));
+const webGL = supportsWebGL();
+if (webGL) {
+  // Match Three's same-origin fetch while the lazy renderer is downloading.
+  preload(cutawayUrl, { as: 'fetch', crossOrigin: 'anonymous' });
+  preload(conductionUrl, { as: 'fetch', crossOrigin: 'anonymous' });
+}
 function App(){
   const sim=useSimulation(),phase=phaseAt(sim.progress,sim.bpm),cycle=timing(sim.bpm),phaseList=phases(sim.bpm);
   const [selected,setSelected]=useState('sa'),[cutaway,setCutaway]=useState(true),[conduction,setConduction]=useState(true),[labels,setLabels]=useState(true),[resetView,setResetView]=useState(0);
@@ -25,6 +33,7 @@ function App(){
   const toggleFullscreen=()=>{if(document.fullscreenEnabled){if(document.fullscreenElement)void document.exitFullscreen();else void anatomy.current?.requestFullscreen().catch(()=>setFullscreen(f=>!f));}else setFullscreen(f=>!f);};
   const motion=motionAt(sim.progress,sim.bpm);
   return <>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=Manrope:wght@400;500;600;650;700;750;800&display=swap" />
     <header className="site-header"><a href="#" className="brand" aria-label="Cardiac Lab home"><span className="brand-mark"><Activity size={23}/></span>cardiac<span className="brand-light">lab</span><span className="brand-divider"/><span className="brand-subtitle">ANATOMY IN MOTION</span></a><nav aria-label="Main navigation"><a href="#explore" className="nav-active">Explore the heart</a><button onClick={()=>setModal('guide')}>Learning guide <BookOpen size={14}/></button><button className="about-button" onClick={()=>setModal('about')}>About this lab <ArrowDownRight size={15}/></button><button className="theme-toggle" onClick={()=>setTheme(v=>v==='dark'?'light':'dark')} aria-label={`Switch to ${theme==='dark'?'light':'dark'} theme`} title={`Switch to ${theme==='dark'?'light':'dark'} theme`}>{theme==='dark'?<Sun size={15}/>:<Moon size={15}/>}<span>{theme==='dark'?'Light':'Dark'}</span></button></nav></header>
     <main id="explore">
       <section className="intro"><div><div className="eyebrow"><span/> THE RHYTHM BEHIND EVERY BEAT</div><h1>Follow the <em>impulse.</em></h1><p>Explore cardiac electrical conduction. See how every signal becomes a heartbeat.</p></div><div className="intro-note"><span className="note-icon"><Layers3 size={21}/></span><div>One heart. One connected story.<small>3D anatomy meets real-time ECG.</small></div></div></section>
@@ -32,7 +41,10 @@ function App(){
         <section className={`anatomy-panel panel ${fullscreen?'expanded':''}`} ref={anatomy} aria-label="Interactive 3D heart">
           <div className="panel-heading"><div className="panel-title"><span className="section-index">01</span><h2>The heart, in motion</h2></div><span className="live-badge"><span className={sim.playing?'live-dot':'paused-dot'}/>{sim.playing?'SIMULATION LIVE':'SIMULATION PAUSED'}</span></div>
           <div className="model-toolbar"><div className="view-switch" aria-label="Heart view"><button className={cutaway?'selected':''} onClick={()=>setCutaway(true)} aria-pressed={cutaway}><Layers3 size={13}/> Cutaway</button><button className={!cutaway?'selected':''} onClick={()=>setCutaway(false)} aria-pressed={!cutaway}>Exterior</button></div><div className="view-tools"><button title="Reset camera view" aria-label="Reset camera view" onClick={()=>setResetView(v=>v+1)}><RotateCw size={16}/></button><button title="Expand anatomy view" aria-label="Expand anatomy view" onClick={toggleFullscreen}><Maximize size={16}/></button></div></div>
-          <div className="heart-stage" data-phase={phase.id} data-progress={sim.progress.toFixed(4)}><div className="anatomy-grid"/><span className="orientation top">SUPERIOR</span><span className="orientation left">R</span><span className="orientation right">L</span><Suspense fallback={<div className="model-loading">Preparing your 3D heart…</div>}><Heart progress={sim.progress} bpm={sim.bpm} selected={selected} onSelect={select} cutaway={cutaway} showConduction={conduction} showLabels={labels&&cutaway} resetView={resetView}/></Suspense><div className="model-scale"><span/><small>Anterior view · {cutaway?'sectioned':'external'}</small></div><div className="model-source"><a href="https://github.com/Z-Anatomy/Models-of-human-anatomy" target="_blank" rel="noreferrer">Z-Anatomy / BodyParts3D · CC BY-SA</a></div></div>
+          <div className="heart-stage" data-phase={phase.id} data-progress={sim.progress.toFixed(4)}><div className="anatomy-grid"/><span className="orientation top">SUPERIOR</span><span className="orientation left">R</span><span className="orientation right">L</span>
+            {webGL ? <Suspense fallback={<div className="model-loading">Preparing your 3D heart…</div>}><Heart progress={sim.progress} bpm={sim.bpm} selected={selected} onSelect={select} cutaway={cutaway} showConduction={conduction} showLabels={labels&&cutaway} resetView={resetView}/></Suspense>
+              : <div className="webgl-fallback"><span>3D VIEW UNAVAILABLE</span><h3>Your ECG lab is still ready.</h3><p>Enable WebGL and reload to explore the anatomical heart. You can continue using the ECG, timeline and anatomy explorer.</p></div>}
+            <div className="model-scale"><span/><small>Anterior view · {cutaway?'sectioned':'external'}</small></div><div className="model-source"><a href="https://github.com/Z-Anatomy/Models-of-human-anatomy" target="_blank" rel="noreferrer">Z-Anatomy / BodyParts3D · CC BY-SA</a></div></div>
           <div className="model-options"><div><button className={`toggle ${conduction?'on':''}`} onClick={()=>setConduction(v=>!v)} aria-pressed={conduction}><span className="toggle-box">{conduction&&<Check size={11}/>}</span>Conduction pathways</button><button className={`toggle ${labels?'on':''}`} onClick={()=>setLabels(v=>!v)} aria-pressed={labels}><span className="toggle-box">{labels&&<Check size={11}/>}</span>Labels</button></div><span className="rotate-hint"><MousePointer2 size={12}/> Drag to rotate · Scroll to zoom</span></div>
           <div className="anatomy-caption"><span className="legend-dot"/> Electrical pathway <span className="legend-dot muscle"/> Myocardium <span className="caption-right">Click a structure to discover its role <ArrowRight size={12}/></span></div>
         </section>

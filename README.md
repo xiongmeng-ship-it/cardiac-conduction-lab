@@ -64,9 +64,14 @@ The export script currently targets this workspace's `public/models` directory.
 Do not execute upstream embedded Python; the script loads with `use_scripts=False`.
 The atlas is not needed to run the website; the derived GLBs are already bundled.
 
-The heart renderer loads separately from the UI. The two refined local GLBs total about
-47 MB; the initial model may take a moment on a slow connection. Google Fonts
-is optional; system fonts remain available when offline.
+`npm run dev` and `npm run build` prepare `.cardiac-public/` from the original
+`public/` files. Only the two Meshopt GLBs are served, not the Blender exports.
+Restart the dev server after editing source assets. The build decodes both GLBs
+and checks structure metadata, vertex and triangle counts and a 6 MB per-view budget.
+
+On WebGL 2 browsers the cutaway (5.40 MB) and paths preload alongside the
+renderer. The exterior (5.18 MB) loads on first selection. Both are cached
+by the loader for subsequent switches. Google Fonts is optional.
 
 ## Validation
 
@@ -85,7 +90,7 @@ on a project site as well as at a domain root. To preview a project deployment:
 
 ```sh
 VITE_BASE_PATH=/cardiac-conduction-lab/ npm run build
-npm run preview
+VITE_BASE_PATH=/cardiac-conduction-lab/ npm run preview
 ```
 
 Earlier model exports stay local and are excluded from Git. The published v7

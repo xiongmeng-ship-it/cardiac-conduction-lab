@@ -5,7 +5,8 @@ import { OrbitControls, useGLTF, useProgress } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsType } from 'three-stdlib';
 import { motionAt, phaseAt, timing, clamp } from '../simulation';
-import {addHeartMorphs,deformPoint,setHeartPose} from '../heartMotion';
+import {addHeartMorphs,atlasGeometry,deformPoint,setHeartPose} from '../heartMotion';
+import { conductionUrl, cutawayUrl, exteriorUrl } from '../heartAssets';
 
 type V3=[number,number,number];
 const selectionColor=new THREE.Color('#f4cb78');
@@ -47,13 +48,13 @@ function tissueMaterial(source:THREE.MeshStandardMaterial,id:string,section:bool
 }
 function pick(id:string,onSelect:Props['onSelect']){return {onClick:(e:ThreeEvent<MouseEvent>)=>{e.stopPropagation();if(e.delta<5)onSelect(id);},onPointerOver:(e:ThreeEvent<PointerEvent>)=>{e.stopPropagation();document.body.style.cursor='pointer';},onPointerOut:()=>{document.body.style.cursor='auto';}};}
 function Atlas({props,anatomyRef}:{props:Props;anatomyRef:RefObject<THREE.Group|null>}){
- const {scene}=useGLTF(props.cutaway?`${import.meta.env.BASE_URL}models/heart-cutaway-v7.glb`:`${import.meta.env.BASE_URL}models/heart-exterior-v7.glb`);
+ const {scene}=useGLTF(props.cutaway ? cutawayUrl : exteriorUrl, false, true);
  const meshes=useMemo(()=>{
   scene.updateMatrixWorld(true);const result:{name:string;id:string;mesh:THREE.Mesh<THREE.BufferGeometry,THREE.MeshPhysicalMaterial>}[]=[];
   scene.traverse(node=>{if(!(node instanceof THREE.Mesh))return;
    let ancestor:THREE.Object3D|null=node;while(ancestor&&!ancestor.userData.structureId)ancestor=ancestor.parent;
    const id=ancestor?.userData.structureId as string;if(!id)return;
-   const geometry=addHeartMorphs(node.geometry.clone().applyMatrix4(node.matrixWorld));
+   const geometry=atlasGeometry(node.geometry,node.matrixWorld);
    const color=geometry.getAttribute('color');
    if(color){const exponent=['mitral','tricuspid','aortic','pulmonary'].includes(id)?.3:.65;for(let i=0;i<color.count;i++)color.setXYZ(i,Math.pow(color.getX(i),exponent),Math.pow(color.getY(i),exponent),Math.pow(color.getZ(i),exponent));color.needsUpdate=true;}
    const source=(Array.isArray(node.material)?node.material[0]:node.material) as THREE.MeshStandardMaterial;
@@ -98,7 +99,7 @@ function ConductionNode({id,p,props}:{id:string;p:V3;props:Props}){
 }
 const modelRotation=new THREE.Euler(0,-.12,-.08);
 function Scene(props:Props & {labelElements:RefObject<(HTMLButtonElement|null)[]>}){
- const raw=useLoader(THREE.FileLoader,`${import.meta.env.BASE_URL}models/conduction-surface.json`);
+ const raw=useLoader(THREE.FileLoader,conductionUrl);
  const paths=useMemo(()=>JSON.parse(raw as string) as SurfacePath[],[raw]);
  const nodes=useMemo(()=>[{id:'sa',p:paths[0].points[0]},{id:'av',p:paths.find(p=>p.id==='his')!.points[0]}],[paths]);
  const labels=useMemo(()=>[nodes[0].p,nodes[1].p,[1.45,-.85,.1] as V3],[nodes]);
@@ -123,9 +124,6 @@ function LabelProjector({elements,points,anatomyRef,props}:{elements:RefObject<(
 class SceneBoundary extends Component<{children:ReactNode;onError:()=>void},{error:boolean}>{state={error:false};static getDerivedStateFromError(){return {error:true};}componentDidCatch(){this.props.onError();}render(){return this.state.error?null:this.props.children;}}
 export default function Heart(props:Props){
  const [failed,setFailed]=useState(false);const labelElements=useRef<(HTMLButtonElement|null)[]>([]);const loading=useProgress();
- const supported=useMemo(()=>{try{const c=document.createElement('canvas');const gl=c.getContext('webgl2');if(!gl)return false;gl.getExtension('WEBGL_lose_context')?.loseContext();return true;}catch{return false;}},[]);
- if(!supported||failed)return <div className="webgl-fallback"><span>3D VIEW UNAVAILABLE</span><h3>Your ECG lab is still ready.</h3><p>Enable WebGL and reload to explore the anatomical heart. You can continue using the ECG, timeline and anatomy explorer.</p></div>;
+ if(failed)return <div className="webgl-fallback"><span>3D VIEW UNAVAILABLE</span><h3>Your ECG lab is still ready.</h3><p>Reload to try loading the heart again. You can continue using the ECG, timeline and anatomy explorer.</p></div>;
  return <div className="anatomical-view"><SceneBoundary onError={()=>setFailed(true)}><Canvas camera={{position:[0,.6,9.1],fov:43}} dpr={[1,1.8]} gl={{antialias:true,alpha:true}} onCreated={({gl})=>{gl.domElement.addEventListener('webglcontextlost',()=>setFailed(true),{once:true});}}><Suspense fallback={null}><Scene {...props} labelElements={labelElements}/></Suspense></Canvas></SceneBoundary>{loading.active&&<div className="atlas-loading">Loading anatomical heart… {Math.round(loading.progress)}%</div>}<div className="anatomy-labels" style={{display:props.showLabels&&props.cutaway&&!loading.active?'block':'none'}}>{labelData.map((l,i)=><button key={l.id} ref={el=>{labelElements.current[i]=el;}} className={`projected-label ${l.side} ${props.selected===l.id?'active':''}`} onClick={()=>props.onSelect(l.id)}>{l.side==='right'&&<span/>}{l.text}{l.side==='left'&&<span/>}</button>)}</div></div>;
 }
-useGLTF.preload(`${import.meta.env.BASE_URL}models/heart-cutaway-v7.glb`);
-useGLTF.preload(`${import.meta.env.BASE_URL}models/heart-exterior-v7.glb`);

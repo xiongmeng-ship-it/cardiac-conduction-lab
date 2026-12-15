@@ -1,6 +1,27 @@
 import * as THREE from 'three';
 import { clamp } from './simulation';
 export interface HeartMotion { atrial:number; ventricular:number }
+
+// The compressed atlas stores normalized integer positions, with the actual
+// scale on each node. Writing world coordinates back into that grid would
+// wrap at ±1. Expand the positions before applying the atlas transform.
+export function atlasGeometry(source: THREE.BufferGeometry, world: THREE.Matrix4) {
+  const geometry = new THREE.BufferGeometry();
+  const position = source.getAttribute('position');
+  const points = new Float32Array(position.count * 3);
+  const p = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i).applyMatrix4(world).toArray(points, i * 3);
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(points, 3));
+  geometry.setIndex(source.index);
+  geometry.setAttribute('normal', source.getAttribute('normal').clone().applyNormalMatrix(
+    new THREE.Matrix3().getNormalMatrix(world),
+  ));
+  const color = source.getAttribute('color');
+  if (color) geometry.setAttribute('color', color.clone());
+  return addHeartMorphs(geometry);
+}
 /** One smooth spatial map shared by tissue, vessels, pathways and markers.
  * Morph targets make GPU normals and CPU picking agree with visible geometry.
  */
@@ -28,10 +49,11 @@ export function addHeartMorphs(geometry:THREE.BufferGeometry){
     const positions=new Float32Array(base.count*3);
     for(let i=0;i<base.count;i++){v.fromBufferAttribute(base,i);deformPoint(v,motion);v.toArray(positions,i*3);}
     const attr=new THREE.BufferAttribute(positions,3);
-    const posed=geometry.clone();posed.morphAttributes={};posed.setAttribute('position',attr);posed.computeVertexNormals();
+    // Normal generation only needs positions and the shared triangle index.
+    const posed=new THREE.BufferGeometry().setIndex(geometry.index).setAttribute('position',attr);
+    posed.computeVertexNormals();
     geometry.morphAttributes.position.push(attr);
-    geometry.morphAttributes.normal.push(posed.getAttribute('normal').clone());
-    posed.dispose();
+    geometry.morphAttributes.normal.push(posed.getAttribute('normal') as THREE.BufferAttribute);
   }
   geometry.morphTargetsRelative=false;geometry.computeBoundingSphere();
   return geometry;
