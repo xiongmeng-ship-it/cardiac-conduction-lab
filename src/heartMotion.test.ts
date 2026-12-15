@@ -3,6 +3,29 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {addHeartMorphs,deformPoint,setHeartPose} from './heartMotion';
 import {motionAt} from './simulation';
+import {acceleratePicking} from './heartPicking';
+
+test('accelerated picking matches the animated surface for both clicks and label occlusion',()=>{
+ const geometry=addHeartMorphs(new THREE.SphereGeometry(1.4,64,48));
+ const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+ mesh.rotation.set(.1,-.55,.27);
+ mesh.updateMatrixWorld();
+ const original=mesh.raycast;
+ acceleratePicking(mesh);
+ assert.notEqual(mesh.raycast,original);
+ for(const time of [.02,.19,.45,.63,.88]){
+  setHeartPose(mesh,motionAt(time,75));
+  for(const x of [-1.5,-1.25,-.4,.15,1.3,1.5])for(const far of [3.8,10]){
+   const ray=new THREE.Raycaster(new THREE.Vector3(x,.1,5),new THREE.Vector3(0,0,-1),0,far);
+   const expected:THREE.Intersection[]=[],actual:THREE.Intersection[]=[];
+   original.call(mesh,ray,expected);
+   mesh.raycast(ray,actual);
+   assert.deepEqual(actual.map(h=>[h.distance,h.faceIndex]),expected.map(h=>[h.distance,h.faceIndex]));
+   assert.deepEqual(geometry.drawRange,{start:0,count:Infinity});
+  }
+ }
+ geometry.dispose();mesh.material.dispose();
+});
 
 test('cardiac deformation does not fold or invert the anatomical volume at any phase',()=>{
  const eps=1e-4;

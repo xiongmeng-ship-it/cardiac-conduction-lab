@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDownRight, ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp, HeartPulse, Layers3, Maximize, Moon, MousePointer2, Pause, Play, RotateCcw, RotateCw, ScanLine, SkipBack, SkipForward, SlidersHorizontal, Sun, X, Zap } from 'lucide-react';
 import { structures, groups } from './anatomy';
 import { phaseAt, phases, timing, motionAt } from './simulation';
@@ -26,7 +26,7 @@ function App(){
   });
   const anatomy=useRef<HTMLDivElement>(null),dialog=useRef<HTMLDialogElement>(null),previousFocus=useRef<HTMLElement|null>(null);
   const current=structures.find(s=>s.id===selected) ?? structures[0];
-  const select=(id:string)=>{const s=structures.find(v=>v.id===id);if(s){setSelected(id);setGroup(s.group);}};
+  const select=useCallback((id:string)=>{const s=structures.find(v=>v.id===id);if(s){setSelected(id);setGroup(s.group);}},[]);
   useEffect(()=>{if(modal){previousFocus.current=document.activeElement as HTMLElement;dialog.current?.showModal();}else {dialog.current?.close();previousFocus.current?.focus();}},[modal]);
   useEffect(()=>{const f=()=>setFullscreen(!!document.fullscreenElement);document.addEventListener('fullscreenchange',f);return()=>document.removeEventListener('fullscreenchange',f);},[]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;window.localStorage.setItem('cardiac-lab-theme',theme);},[theme]);
@@ -42,7 +42,7 @@ function App(){
           <div className="panel-heading"><div className="panel-title"><span className="section-index">01</span><h2>The heart, in motion</h2></div><span className="live-badge"><span className={sim.playing?'live-dot':'paused-dot'}/>{sim.playing?'SIMULATION LIVE':'SIMULATION PAUSED'}</span></div>
           <div className="model-toolbar"><div className="view-switch" aria-label="Heart view"><button className={cutaway?'selected':''} onClick={()=>setCutaway(true)} aria-pressed={cutaway}><Layers3 size={13}/> Cutaway</button><button className={!cutaway?'selected':''} onClick={()=>setCutaway(false)} aria-pressed={!cutaway}>Exterior</button></div><div className="view-tools"><button title="Reset camera view" aria-label="Reset camera view" onClick={()=>setResetView(v=>v+1)}><RotateCw size={16}/></button><button title="Expand anatomy view" aria-label="Expand anatomy view" onClick={toggleFullscreen}><Maximize size={16}/></button></div></div>
           <div className="heart-stage" data-phase={phase.id} data-progress={sim.progress.toFixed(4)}><div className="anatomy-grid"/><span className="orientation top">SUPERIOR</span><span className="orientation left">R</span><span className="orientation right">L</span>
-            {webGL ? <Suspense fallback={<div className="model-loading">Preparing your 3D heart…</div>}><Heart progress={sim.progress} bpm={sim.bpm} selected={selected} onSelect={select} cutaway={cutaway} showConduction={conduction} showLabels={labels&&cutaway} resetView={resetView}/></Suspense>
+            {webGL ? <Suspense fallback={<div className="model-loading">Preparing your 3D heart…</div>}><Heart progress={sim.progressRef} bpm={sim.bpm} selected={selected} onSelect={select} cutaway={cutaway} showConduction={conduction} showLabels={labels&&cutaway} resetView={resetView}/></Suspense>
               : <div className="webgl-fallback"><span>3D VIEW UNAVAILABLE</span><h3>Your ECG lab is still ready.</h3><p>Enable WebGL and reload to explore the anatomical heart. You can continue using the ECG, timeline and anatomy explorer.</p></div>}
             <div className="model-scale"><span/><small>Anterior view · {cutaway?'sectioned':'external'}</small></div><div className="model-source"><a href="https://github.com/Z-Anatomy/Models-of-human-anatomy" target="_blank" rel="noreferrer">Z-Anatomy / BodyParts3D · CC BY-SA</a></div></div>
           <div className="model-options"><div><button className={`toggle ${conduction?'on':''}`} onClick={()=>setConduction(v=>!v)} aria-pressed={conduction}><span className="toggle-box">{conduction&&<Check size={11}/>}</span>Conduction pathways</button><button className={`toggle ${labels?'on':''}`} onClick={()=>setLabels(v=>!v)} aria-pressed={labels}><span className="toggle-box">{labels&&<Check size={11}/>}</span>Labels</button></div><span className="rotate-hint"><MousePointer2 size={12}/> Drag to rotate · Scroll to zoom</span></div>

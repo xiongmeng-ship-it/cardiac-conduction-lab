@@ -45,6 +45,22 @@ test('playback speed scales elapsed time without altering physiology',()=>{
   assert.ok(Math.abs(advanceProgress(.95,.08,75,1)-.05)<1e-10);
   assert.equal(advanceProgress(.4,0,75,1),.4);
 });
+
+test('motion preserves peak squeeze, releases after the T wave and wraps smoothly',()=>{
+  for(const bpm of [40,75,100,120]){
+    const {rr,tEnd}=timing(bpm);
+    const samples=Array.from({length:1001},(_,i)=>motionAt(i/1000,bpm));
+    for(const key of ['atrial','ventricular'] as const){
+      const weights=samples.map(sample=>sample[key]);
+      assert.ok(Math.max(...weights)>.999);
+      assert.equal(weights[0],0);
+      assert.equal(weights.at(-1),0);
+      assert.ok(weights[1]+weights[999]<.001);
+    }
+    assert.ok(motionAt(tEnd/rr,bpm).ventricular>0);
+    assert.ok(motionAt((tEnd+.02)/rr,bpm).ventricular<motionAt(tEnd/rr,bpm).ventricular);
+  }
+});
 test('phase stepping wraps predictably and endpoint is the resting phase',()=>{
   assert.equal(phaseAt(phaseStep(0,75,-1),75).id,'filling');
   assert.equal(phaseAt(phaseStep(.999,75,1),75).id,'atrial');

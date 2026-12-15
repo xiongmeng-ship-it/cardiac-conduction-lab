@@ -35,10 +35,23 @@ export function ecgAt(t: number, bpm: number): number {
     + (t >= .175 && t <= .275 ? gaussian(.19,.006,-.13)+gaussian(.213,.008,1.14)+gaussian(.241,.009,-.25) : 0)
     + .31 * bump(t,tStart,tEnd);
 }
+// Half-cosines meet at zero velocity. Allow more time for the return to
+// resting shape, without filtering the clock or delaying manual scrubbing.
+function contraction(t: number, start: number, peak: number, end: number) {
+  if (t <= start || t >= end) return 0;
+  const fraction = t < peak ? (t - start) / (peak - start) : (end - t) / (end - peak);
+  return (1 - Math.cos(Math.PI * fraction)) / 2;
+}
 export function motionAt(progress: number, bpm: number) {
-  const t = clamp(progress) * timing(bpm).rr;
-  const { tEnd } = timing(bpm);
-  return { atrial: bump(t,.075,.23), ventricular: bump(t,.225,Math.min(tEnd+.035,timing(bpm).rr)) };
+  const { rr, qrsStart, tEnd } = timing(bpm);
+  const t = clamp(progress) * rr;
+  const start = qrsStart + .04;
+  const end = Math.min(tEnd + .17, rr);
+  const peak = start + Math.min((tEnd - start) * .58, (end - start) * .48);
+  return {
+    atrial: contraction(t, .055, .155, .275),
+    ventricular: contraction(t, start, peak, end),
+  };
 }
 export function advanceProgress(progress: number, elapsed: number, bpm: number, speed: number) {
   return (progress + Math.max(0,elapsed) * speed / timing(bpm).rr) % 1;

@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Canvas, useFrame, useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, useGLTF, useProgress } from '@react-three/drei';
@@ -7,10 +7,11 @@ import type { OrbitControls as OrbitControlsType } from 'three-stdlib';
 import { motionAt, phaseAt, timing, clamp } from '../simulation';
 import {addHeartMorphs,atlasGeometry,deformPoint,setHeartPose} from '../heartMotion';
 import { conductionUrl, cutawayUrl, exteriorUrl } from '../heartAssets';
+import { acceleratePicking } from '../heartPicking';
 
 type V3=[number,number,number];
 const selectionColor=new THREE.Color('#f4cb78');
-interface Props {progress:number;bpm:number;selected:string;onSelect:(id:string)=>void;cutaway:boolean;showConduction:boolean;showLabels:boolean;resetView:number}
+interface Props {progress:RefObject<number>;bpm:number;selected:string;onSelect:(id:string)=>void;cutaway:boolean;showConduction:boolean;showLabels:boolean;resetView:number}
 interface SurfacePath {id:string;wall:string;points:V3[];start:number;end:number}
 // The atlas is CC BY-SA. The sectioned geometry, baked occlusion and attached
 // conduction overlay are generated together by scripts/refine_heart.py.
@@ -60,12 +61,13 @@ function Atlas({props,anatomyRef}:{props:Props;anatomyRef:RefObject<THREE.Group|
    const source=(Array.isArray(node.material)?node.material[0]:node.material) as THREE.MeshStandardMaterial;
    const material=tissueMaterial(source,id,source.name.includes('Sectioned'));
    const mesh=new THREE.Mesh(geometry,material);mesh.name=node.name;mesh.userData.structureId=id;mesh.userData.sourceName=ancestor?.userData.sourceName??ancestor?.name;mesh.updateMorphTargets();
+   acceleratePicking(mesh);
    result.push({name:node.name,id,mesh});
   });return result;
  },[scene]);
  useEffect(()=>()=>meshes.forEach(({mesh})=>{mesh.geometry.dispose();mesh.material.dispose();}),[meshes]);
  useFrame(()=>{
-  const phase=phaseAt(props.progress,props.bpm),motion=motionAt(props.progress,props.bpm);
+  const phase=phaseAt(props.progress.current,props.bpm),motion=motionAt(props.progress.current,props.bpm);
   for(const {id,mesh} of meshes){
    setHeartPose(mesh,motion);
    const selected=props.selected===id||(props.selected==='septum'&&String(mesh.userData.sourceName).startsWith('Left ventricle'));
@@ -89,41 +91,107 @@ function Path({path,props}:{path:SurfacePath;props:Props}){
   const material=new THREE.MeshStandardMaterial({color:'#a6c7b6',emissive:'#88b4a1',emissiveIntensity:.12,roughness:.75});return {curve,geometry,material};
  },[path]);
  useEffect(()=>()=>{geometry.dispose();material.dispose();},[geometry,material]);
- useFrame(()=>{const t=props.progress*timing(props.bpm).rr,m=motionAt(props.progress,props.bpm),active=t>=path.start&&t<=path.end;if(ref.current)setHeartPose(ref.current,m);const selected=props.selected===path.id;material.emissiveIntensity=selected?1.1:active?.8:.07;material.emissive.set(selected?'#efb956':'#88b4a1');material.color.set(selected?'#ffe0a0':'#8cb8a2');if(spark.current){spark.current.visible=active;spark.current.position.copy(deformPoint(curve.getPoint(clamp((t-path.start)/(path.end-path.start))),m));}});
+ useFrame(()=>{
+  const progress=props.progress.current,t=progress*timing(props.bpm).rr,m=motionAt(progress,props.bpm);
+  const active=t>=path.start&&t<=path.end,selected=props.selected===path.id;
+  if(ref.current)setHeartPose(ref.current,m);
+  material.emissiveIntensity=selected?1.1:active?.8:.07;
+  material.emissive.set(selected?'#efb956':'#88b4a1');
+  material.color.set(selected?'#ffe0a0':'#8cb8a2');
+  if(spark.current){
+   spark.current.visible=active;
+   if(active)deformPoint(curve.getPoint(clamp((t-path.start)/(path.end-path.start)),spark.current.position),m);
+  }
+ });
  return <><mesh ref={ref} geometry={geometry} material={material} onUpdate={mesh=>mesh.updateMorphTargets()} {...pick(path.id,props.onSelect)}/><mesh ref={spark}><sphereGeometry args={[.025,12,12]}/><meshBasicMaterial color="#e2efbc" toneMapped={false}/></mesh></>;
 }
 function ConductionNode({id,p,props}:{id:string;p:V3;props:Props}){
  const ref=useRef<THREE.Mesh>(null),mat=useRef<THREE.MeshStandardMaterial>(null);
- useFrame(()=>{if(ref.current)ref.current.position.copy(deformPoint(new THREE.Vector3(...p),motionAt(props.progress,props.bpm)));if(mat.current){const selected=props.selected===id;mat.current.emissive.set(selected?'#efb956':'#acbf84');mat.current.emissiveIntensity=selected?1.1:phaseAt(props.progress,props.bpm).structures.includes(id)?.8:.1;}});
+ useFrame(()=>{
+  const progress=props.progress.current;
+  if(ref.current)deformPoint(ref.current.position.set(...p),motionAt(progress,props.bpm));
+  if(mat.current){
+   const selected=props.selected===id;
+   mat.current.emissive.set(selected?'#efb956':'#acbf84');
+   mat.current.emissiveIntensity=selected?1.1:phaseAt(progress,props.bpm).structures.includes(id)?.8:.1;
+  }
+ });
  return <mesh ref={ref} {...pick(id,props.onSelect)}><sphereGeometry args={[.039,20,20]}/><meshStandardMaterial ref={mat} color={props.selected===id?'#ddc991':'#a8c9ab'} emissive="#acbf84" roughness={.65}/></mesh>;
 }
 const modelRotation=new THREE.Euler(0,-.12,-.08);
+function useSmoothZoom(controls:RefObject<OrbitControlsType|null>,resetView:number){
+ const goal=useRef<number|null>(null);
+ useEffect(()=>{
+  const orbit=controls.current,element=orbit?.domElement;
+  if(!orbit || !element)return;
+  const cancel=()=>{goal.current=null;};
+  const wheel=(event:WheelEvent)=>{
+   if(!orbit.enabled || !orbit.enableZoom || !event.deltaY)return;
+   // OrbitControls otherwise applies the same fixed step to every wheel event,
+   // including tiny trackpad deltas. Leave touch pinch and dragging native.
+   event.preventDefault();
+   event.stopImmediatePropagation();
+   const unit=event.deltaMode===1?16:event.deltaMode===2?element.clientHeight:1;
+   const change=clamp(event.deltaY*unit*(event.ctrlKey?.006:.00085),-.2,.2);
+   goal.current=clamp((goal.current??orbit.getDistance())*Math.exp(change),orbit.minDistance,orbit.maxDistance);
+  };
+  element.addEventListener('wheel',wheel,{capture:true,passive:false});
+  element.addEventListener('pointerdown',cancel,true);
+  return ()=>{
+   element.removeEventListener('wheel',wheel,true);
+   element.removeEventListener('pointerdown',cancel,true);
+  };
+ },[controls]);
+ useEffect(()=>{goal.current=null;controls.current?.reset();},[controls,resetView]);
+ // Apply distance before OrbitControls updates the viewing direction at -1.
+ useFrame((_,dt)=>{
+  const orbit=controls.current,target=goal.current;
+  if(!orbit || target===null)return;
+  const current=orbit.getDistance();
+  const done=Math.abs(current-target)<.001;
+  const next=done?target:THREE.MathUtils.damp(current,target,16,Math.min(dt,.05));
+  orbit.object.position.sub(orbit.target).setLength(next).add(orbit.target);
+  if(done)goal.current=null;
+ },-2);
+}
 function Scene(props:Props & {labelElements:RefObject<(HTMLButtonElement|null)[]>}){
  const raw=useLoader(THREE.FileLoader,conductionUrl);
  const paths=useMemo(()=>JSON.parse(raw as string) as SurfacePath[],[raw]);
  const nodes=useMemo(()=>[{id:'sa',p:paths[0].points[0]},{id:'av',p:paths.find(p=>p.id==='his')!.points[0]}],[paths]);
  const labels=useMemo(()=>[nodes[0].p,nodes[1].p,[1.45,-.85,.1] as V3],[nodes]);
  const controls=useRef<OrbitControlsType>(null),anatomyRef=useRef<THREE.Group>(null);
- useEffect(()=>{controls.current?.reset();},[props.resetView]);
+ useSmoothZoom(controls,props.resetView);
  return <><ambientLight intensity={.45}/><hemisphereLight args={['#e0dad4','#241b20',.65]}/><directionalLight position={[-3,5,6]} intensity={2.8} color="#fff1e4"/><directionalLight position={[4,-1,3]} intensity={1.0} color="#bdc9d3"/><directionalLight position={[0,3,-4]} intensity={1.8} color="#dcc4b2"/><group rotation={modelRotation}><Atlas props={props} anatomyRef={anatomyRef}/>{props.cutaway&&props.showConduction&&<group>{paths.map((path,i)=><Path key={i} path={path} props={props}/>)}{nodes.map(n=><ConductionNode key={n.id} {...n} props={props}/>)}</group>}</group><LabelProjector elements={props.labelElements} points={labels} anatomyRef={anatomyRef} props={props}/><OrbitControls ref={controls} enablePan={false} minDistance={5.2} maxDistance={12} minPolarAngle={.35} maxPolarAngle={2.8} target={[0,.4,0]} enableDamping dampingFactor={.08}/></>;
 }
 const labelData=[{id:'sa',text:'SA node',side:'left'},{id:'av',text:'AV node',side:'left'},{id:'lv',text:'Left ventricle',side:'right'}];
 function LabelProjector({elements,points,anatomyRef,props}:{elements:RefObject<(HTMLButtonElement|null)[]>;points:V3[];anatomyRef:RefObject<THREE.Group|null>;props:Props}){
  const {camera,size}=useThree();const matrix=useMemo(()=>new THREE.Matrix4().makeRotationFromEuler(modelRotation),[]);const ray=useMemo(()=>new THREE.Raycaster(),[]);const frame=useRef(0);
- useFrame(()=>{if(++frame.current%3!==0)return;labelData.forEach((label,i)=>{
+ const occluded=useRef<boolean[]>([]);
+ useFrame(()=>{
+  if(!props.showLabels || !props.cutaway) {
+   occluded.current.length=0;
+   return;
+  }
+  const check=frame.current++%labelData.length;
+  camera.updateMatrixWorld();
+  labelData.forEach((label,i)=>{
   const el=elements?.current[i];if(!el)return;
-  const world=deformPoint(new THREE.Vector3(...points[i]),motionAt(props.progress,props.bpm)).applyMatrix4(matrix);
+  const world=deformPoint(new THREE.Vector3(...points[i]),motionAt(props.progress.current,props.bpm)).applyMatrix4(matrix);
   const projected=world.clone().project(camera);
-  const distance=camera.position.distanceTo(world);ray.set(camera.position,world.clone().sub(camera.position).normalize());ray.far=distance-.055;
-  const hidden=anatomyRef.current&&ray.intersectObject(anatomyRef.current,true).length>0;
+  if(i===check || occluded.current[i]===undefined){
+   const distance=camera.position.distanceTo(world);ray.set(camera.position,world.clone().sub(camera.position).normalize());ray.far=distance-.055;
+   occluded.current[i]=!!anatomyRef.current&&ray.intersectObject(anatomyRef.current,true).length>0;
+  }
+  const hidden=occluded.current[i];
   let x=(projected.x+1)*size.width/2;const y=(-projected.y+1)*size.height/2;
   x=label.side==='left'?Math.max(el.offsetWidth+8,Math.min(x,size.width-8)):Math.max(8,Math.min(x,size.width-el.offsetWidth-8));
   el.style.left=`${x}px`;el.style.top=`${y}px`;el.style.visibility=hidden||Math.abs(projected.z)>1?'hidden':'visible';
  });});return null;
 }
 class SceneBoundary extends Component<{children:ReactNode;onError:()=>void},{error:boolean}>{state={error:false};static getDerivedStateFromError(){return {error:true};}componentDidCatch(){this.props.onError();}render(){return this.state.error?null:this.props.children;}}
-export default function Heart(props:Props){
+function Heart(props:Props){
  const [failed,setFailed]=useState(false);const labelElements=useRef<(HTMLButtonElement|null)[]>([]);const loading=useProgress();
  if(failed)return <div className="webgl-fallback"><span>3D VIEW UNAVAILABLE</span><h3>Your ECG lab is still ready.</h3><p>Reload to try loading the heart again. You can continue using the ECG, timeline and anatomy explorer.</p></div>;
  return <div className="anatomical-view"><SceneBoundary onError={()=>setFailed(true)}><Canvas camera={{position:[0,.6,9.1],fov:43}} dpr={[1,1.8]} gl={{antialias:true,alpha:true}} onCreated={({gl})=>{gl.domElement.addEventListener('webglcontextlost',()=>setFailed(true),{once:true});}}><Suspense fallback={null}><Scene {...props} labelElements={labelElements}/></Suspense></Canvas></SceneBoundary>{loading.active&&<div className="atlas-loading">Loading anatomical heart… {Math.round(loading.progress)}%</div>}<div className="anatomy-labels" style={{display:props.showLabels&&props.cutaway&&!loading.active?'block':'none'}}>{labelData.map((l,i)=><button key={l.id} ref={el=>{labelElements.current[i]=el;}} className={`projected-label ${l.side} ${props.selected===l.id?'active':''}`} onClick={()=>props.onSelect(l.id)}>{l.side==='right'&&<span/>}{l.text}{l.side==='left'&&<span/>}</button>)}</div></div>;
 }
+export default memo(Heart);
